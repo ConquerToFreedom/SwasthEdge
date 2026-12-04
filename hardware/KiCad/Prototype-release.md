@@ -1,6 +1,6 @@
 # SwasthEdge v5 bare-board prototype release
 
-Upload the separate Gerber ZIP for bare-board quotation. Board outline centerline is 100 × 100 mm with rounded corners. The Gerber job reports 100.1 × 100.1 mm including stroke. Select 4 copper layers and 1.6 mm thickness. Confirm the fabricator's stackup, copper weight, finish and DFM review before payment. Layout includes 0.20 mm minimum routed trace width, 0.30 mm minimum finished drill callout, and four plated 3.20 mm mounting holes. The NPTH drill file has zero holes.
+Use the [Gerber and drill files](../fabrication/) for bare-board quotation. Board outline centerline is 100 × 100 mm with rounded corners. The Gerber job reports 100.1 × 100.1 mm including stroke. Select 4 copper layers and 1.6 mm thickness. Confirm the fabricator's stackup, copper weight, finish and DFM review before payment. Layout includes 0.20 mm minimum routed trace width, 0.30 mm minimum finished drill callout, and four plated 3.20 mm mounting holes. The NPTH drill file has zero holes.
 
 Verification includes 0 board violations, 0 unconnected items, 0 schematic parity mismatches, nine Gerber layers, closed outline, and 375 plated drill hits. Schematic ERC has two flash IO2/IO3 warnings. The export checks cover file contents and geometry, not vendor DFM acceptance.
 
