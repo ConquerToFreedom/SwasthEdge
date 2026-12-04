@@ -1,0 +1,1 @@
+(fp_lib_table (version 7) (lib (name "SwasthEdge")(type "KiCad")(uri "${KIPRJMOD}/SwasthEdge.pretty")(options "")(descr "SwasthEdge footprints")))

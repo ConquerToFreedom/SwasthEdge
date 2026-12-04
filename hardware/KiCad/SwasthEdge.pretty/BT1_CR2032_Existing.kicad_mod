@@ -1,0 +1,159 @@
+(footprint "BT1_CR2032_Existing"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "CR2032 battery holder, Keystone 3000")
+	(tags "battery keystone 3000 cr2032")
+	(property "Reference" "BT1"
+		(at 0 -8.8 0)
+		(layer "F.SilkS")
+		(uuid "f0621c53-27d1-4947-869b-a15e86c34e9f")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "CR2032"
+		(at 0 8.8 0)
+		(layer "F.Fab")
+		(uuid "faa43b51-627e-4fc4-b345-cdc36ea3cb52")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "ef5be6f2-3c7e-486a-a706-bdec7b99eb6a")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" "Single-cell battery"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "9a48184d-60d3-4da8-b544-0b3fef0f0e6a")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Sim.Device" "V"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "e7827c7c-752e-4ebd-8002-082307ed9800")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Sim.Type" "DC"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "5c8e40dd-188e-4bd1-9dd2-18ca7cbb067b")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Sim.Pins" "1=+ 2=-"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "7b78ed0a-ebdb-4ddf-82eb-718d4519e628")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(sheetname "/")
+	(sheetfile "powermod_experimental_all_footprints_fixed (3).kicad_sch")
+	(attr through_hole)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_arc
+		(start -9.5394 -3)
+		(mid 0 -10)
+		(end 9.5394 -3)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "b9f50f44-4eb5-407e-8812-b3c919172e43")
+	)
+	(fp_arc
+		(start 9.5394 3)
+		(mid 0 10)
+		(end -9.5394 3)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "b94ae3ba-e3c0-4f81-8b15-1a618a31a6db")
+	)
+	(fp_rect
+		(start -11.8 -8)
+		(end 11.8 8)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "52b2094d-124c-453d-931d-421f43509cfb")
+	)
+	(fp_circle
+		(center 0 0)
+		(end 10 0)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "782a4f39-76b1-49fb-963e-32a541df3260")
+	)
+	(pad "1" thru_hole rect
+		(at -10.5 0)
+		(size 2.5 2.5)
+		(drill 1.4)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "58e23ba2-f937-497c-bbc7-cbec6742ef62")
+	)
+	(pad "1" thru_hole circle
+		(at 10.5 0)
+		(size 2.5 2.5)
+		(drill 1.4)
+		(layers "*.Cu" "*.Mask")
+		(remove_unused_layers no)
+		(uuid "636dfb1e-0e7d-4bfd-a078-84e3408c1894")
+	)
+	(pad "2" smd circle
+		(at 0 0)
+		(size 10 10)
+		(layers "F.Cu" "F.Mask")
+		(uuid "5c451879-35a5-42aa-a406-b9c680fb4d0a")
+	)
+	(embedded_fonts no)
+)

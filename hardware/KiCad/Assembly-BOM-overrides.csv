@@ -1,0 +1,3 @@
+Ref,Populate,Manufacturer,MPN,Value,Note
+BT1,No,,,,No battery or holder on this prototype
+C7,Yes,Panasonic,EEU-FR1V471L,470 uF 35 V,Polarized radial capacitor; verify top clearance
