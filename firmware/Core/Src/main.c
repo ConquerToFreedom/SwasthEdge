@@ -71,31 +71,132 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-/* Redirect printf to UART2 (debug output via ST-Link VCP) */
 int __io_putchar(int ch) {
     extern UART_HandleTypeDef huart2;
     HAL_UART_Transmit(&huart2, (uint8_t*)&ch, 1, 100);
     return ch;
 }
 
-/* Non-blocking blink counter */
-static uint32_t blink_counter = 0;
+// --- SOFTWARE I2C DRIVER (Bit-Bang) ---
+#define SDA_PIN GPIO_PIN_9
+#define SCL_PIN GPIO_PIN_8
+#define I2C_PORT GPIOB
 
-/* Timer callback — called by HAL on timer events */
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
-    if (htim->Instance == TIM6) {
-        /* 10 Hz — sampling tick */
-        blink_counter++;
-    }
-    if (htim->Instance == TIM7) {
-        /* 1 Hz — inference tick */
-    }
-    if (htim->Instance == TIM14) {
-        /* 20 Hz — watchdog feed */
-        HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_1);  // WDI toggle
-    }
+// Fast, precise delay (approx 10-20 microseconds) - ~50kHz clock
+void I2C_Delay(void) {
+    for(volatile int i=0; i<2000; i++); 
 }
 
+void BitBang_Start(void) {
+    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
+    I2C_Delay();
+    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_RESET);
+    I2C_Delay();
+    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
+    I2C_Delay();
+}
+
+void BitBang_Stop(void) {
+    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
+    I2C_Delay();
+    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);
+    I2C_Delay();
+}
+
+uint8_t BitBang_WriteByte(uint8_t data) {
+    for (int i = 0; i < 8; i++) {
+        if (data & 0x80) HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);
+        else             HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_RESET);
+        data <<= 1;
+        I2C_Delay();
+        HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
+        I2C_Delay();
+        HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
+        I2C_Delay();
+    }
+    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET); // Release SDA for ACK
+    I2C_Delay();
+    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
+    I2C_Delay();
+    uint8_t ack = HAL_GPIO_ReadPin(I2C_PORT, SDA_PIN);
+    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
+    I2C_Delay();
+    return ack; 
+}
+
+uint8_t BitBang_ReadByte(uint8_t ack) {
+    uint8_t data = 0;
+    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET); 
+    for (int i = 0; i < 8; i++) {
+        I2C_Delay();
+        HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
+        I2C_Delay();
+        data <<= 1;
+        if (HAL_GPIO_ReadPin(I2C_PORT, SDA_PIN)) data |= 1;
+        HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
+        I2C_Delay();
+    }
+    if (ack) HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_RESET); 
+    else     HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);   
+    I2C_Delay();
+    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
+    I2C_Delay();
+    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
+    I2C_Delay();
+    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET); 
+    return data;
+}
+
+void SHT31_Reset_BitBang(void) {
+    BitBang_Start();
+    BitBang_WriteByte(0x88); 
+    BitBang_WriteByte(0x30); 
+    BitBang_WriteByte(0xA2); 
+    BitBang_Stop();
+    HAL_Delay(20);
+}
+
+HAL_StatusTypeDef SHT31_Read_BitBang(float *temp_c, float *rh_pct) {
+    BitBang_Start();
+    if (BitBang_WriteByte(0x88) != 0) { BitBang_Stop(); printf("Err: Addr W\r\n"); return HAL_ERROR; }
+    // Using 0x24, 0x0B (High repeatability, no clock stretching)
+    if (BitBang_WriteByte(0x24) != 0) { BitBang_Stop(); printf("Err: 0x24\r\n"); return HAL_ERROR; }
+    if (BitBang_WriteByte(0x0B) != 0) { BitBang_Stop(); printf("Err: 0x0B\r\n"); return HAL_ERROR; }
+    BitBang_Stop();
+
+    HAL_Delay(20); // 20ms is plenty for measurement
+
+    BitBang_Start();
+    if (BitBang_WriteByte(0x89) != 0) { BitBang_Stop(); printf("Err: Addr R\r\n"); return HAL_ERROR; } 
+    
+    uint8_t rx[6];
+    for (int i = 0; i < 5; i++) rx[i] = BitBang_ReadByte(1); 
+    rx[5] = BitBang_ReadByte(0);                             
+    BitBang_Stop();
+
+    uint16_t raw_t = (uint16_t)((rx[0] << 8) | rx[1]);
+    uint16_t raw_h = (uint16_t)((rx[3] << 8) | rx[4]);
+
+    *temp_c = -45.0f + 175.0f * (float)raw_t / 65535.0f;
+    *rh_pct = 100.0f * (float)raw_h / 65535.0f;
+    
+    return HAL_OK;
+}
+
+void BitBang_I2C_Init(void) {
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    GPIO_InitStruct.Pin = SDA_PIN | SCL_PIN;
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_OD;
+    GPIO_InitStruct.Pull = GPIO_PULLUP;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_Init(I2C_PORT, &GPIO_InitStruct);
+    
+    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
+}
 /* USER CODE END 0 */
 
 /**
@@ -134,86 +235,41 @@ int main(void)
   MX_TIM14_Init();
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
-  MX_I2C1_Init();
-      /* USER CODE BEGIN 2 */
+    MX_I2C1_Init();
+  
+          /* USER CODE BEGIN 2 */
   printf("\r\n\r\n====================================\r\n");
-  printf("  SwasthEdge Hardware Test\r\n");
+  printf("  SwasthEdge Data Collection (Bit-Bang)\r\n");
   printf("====================================\r\n");
 
-  /* Initialize Hardware */
-  OLED_Init(&hi2c1);
-  OLED_PrintLine(0, "HW TEST");
-  OLED_Update();
-
-  if (SHT31_Init(&hi2c1) != HAL_OK) OLED_PrintLine(1, "SHT31 FAIL");
-  else                              OLED_PrintLine(1, "SHT31 OK");
+  HAL_Delay(1000); 
   
-  if (INA226_Init(&hi2c1, INA226_SHUNT_OHM, INA226_MAX_CURRENT) != HAL_OK) 
-      OLED_PrintLine(2, "INA226 FAIL");
-  else 
-      OLED_PrintLine(2, "INA226 OK");
+  BitBang_I2C_Init();
+  SHT31_Reset_BitBang(); // Send reset command via software
+  printf("SHT31 Reset Complete.\r\n");
 
-  OLED_Update();
-  HAL_Delay(2000); // 2-second delay to read the boot status on the OLED
-
-  printf("Hardware Init Complete. Entering Data Loop...\r\n");
-
-   printf("Scanning I2C bus...\r\n");
-  for (uint8_t i = 1; i < 128; i++) {
-      if (HAL_I2C_IsDeviceReady(&hi2c1, (uint16_t)(i << 1), 2, 10) == HAL_OK) {
-          printf("Found device at address: 0x%02X\r\n", i);
-      }
-  }
-  printf("Scan complete.\r\n");
-  
+  printf("Time_ms,Temp_C,Humidity\r\n"); // CSV Header
   /* USER CODE END 2 */
 
-    /* Infinite loop */
+  /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
     /* USER CODE END WHILE */
     /* USER CODE BEGIN 3 */
 
-    // 1. Toggle Green LED to show the board is alive
-    HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_4);
-
-    // 2. Read Sensors
-    float temp_c = 0.0f, rh = 0.0f;
-    float bus_v = 0.0f, cur_a = 0.0f, pwr_w = 0.0f;
+    float temp = 0.0f, hum = 0.0f;
     
-    HAL_StatusTypeDef sht_status = SHT31_Read(&hi2c1, &temp_c, &rh);
-    HAL_StatusTypeDef ina_status = INA226_Read(&hi2c1, &bus_v, &cur_a, &pwr_w);
-
-    // 3. Update OLED Screen
-    char line[24];
-    
-    if (sht_status == HAL_OK) {
-        snprintf(line, sizeof line, "T:%.1fC  H:%.0f%%", temp_c, rh);
+    // Use the Bit-Bang read function!
+    if (SHT31_Read_BitBang(&temp, &hum) == HAL_OK) {
+        printf("%lu,%.2f,%.2f\r\n", 
+               (unsigned long)HAL_GetTick(), 
+               temp, hum);
     } else {
-        snprintf(line, sizeof line, "T:ERR     H:ERR");
+        printf("%lu,ERR,ERR\r\n", (unsigned long)HAL_GetTick());
     }
-    OLED_PrintLine(1, line);
     
-    if (ina_status == HAL_OK) {
-        snprintf(line, sizeof line, "V:%.2fV I:%.2fA", bus_v, cur_a);
-    } else {
-        snprintf(line, sizeof line, "V:ERR    I:ERR");
-    }
-    OLED_PrintLine(2, line);
-    
-    OLED_PrintLine(3, "DATA STREAMING...");
-    OLED_Update();
-
-    // 4. Print CSV to Laptop over USART2 (10 Hz)
-    // Format: Time_ms, Temp_C, Humidity, Voltage_V, Current_A, Power_W
-    printf("%lu,%.2f,%.2f,%.3f,%.3f,%.3f\r\n", 
-           (unsigned long)HAL_GetTick(), 
-           temp_c, rh, 
-           bus_v, cur_a, pwr_w);
-
-    // 5. 10Hz Loop Delay
-    HAL_Delay(100);
+    HAL_Delay(1000); // 1Hz sampling
   }
   /* USER CODE END 3 */
 }

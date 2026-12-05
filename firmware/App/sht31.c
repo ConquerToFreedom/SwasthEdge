@@ -26,12 +26,12 @@ HAL_StatusTypeDef SHT31_Init(I2C_HandleTypeDef *hi2c)
 HAL_StatusTypeDef SHT31_Read(I2C_HandleTypeDef *hi2c, float *temp_c, float *rh_pct)
 {
     /* Single-shot, high repeatability, clock-stretching disabled */
-    uint8_t cmd[2] = {0x24, 0x00};
+    uint8_t cmd[2] = {0x24, 0x06};
     uint8_t rx[6];
 
     if (HAL_I2C_Master_Transmit(hi2c, SHT31_ADDR, cmd, 2, 50) != HAL_OK)
         return HAL_ERROR;
-    HAL_Delay(20);                                   /* measurement time */
+    HAL_Delay(30);                                   /* measurement time */
     if (HAL_I2C_Master_Receive(hi2c, SHT31_ADDR, rx, 6, 50) != HAL_OK)
         return HAL_ERROR;
 
