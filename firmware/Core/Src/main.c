@@ -35,10 +35,10 @@
 #include "sht31.h"
 #include "ina226.h"
 #include "oled.h"
+#include "ds3231.h"
 
 #include <stdio.h>
 #include <math.h>
-#include <string.h>
 
 /* USER CODE END Includes */
 
@@ -71,132 +71,19 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* Declarations also belong in ina226.h; keep these for older local headers. */
+HAL_StatusTypeDef INA226_Init(I2C_HandleTypeDef *hi2c,
+                              float shunt_ohm, float max_current_a);
+HAL_StatusTypeDef INA226_Read(I2C_HandleTypeDef *hi2c,
+                              float *bus_v, float *current_a, float *power_w);
+
 int __io_putchar(int ch) {
     extern UART_HandleTypeDef huart2;
     HAL_UART_Transmit(&huart2, (uint8_t*)&ch, 1, 100);
     return ch;
 }
 
-// --- SOFTWARE I2C DRIVER (Bit-Bang) ---
-#define SDA_PIN GPIO_PIN_9
-#define SCL_PIN GPIO_PIN_8
-#define I2C_PORT GPIOB
-
-// Fast, precise delay (approx 10-20 microseconds) - ~50kHz clock
-void I2C_Delay(void) {
-    for(volatile int i=0; i<2000; i++); 
-}
-
-void BitBang_Start(void) {
-    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);
-    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
-    I2C_Delay();
-    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_RESET);
-    I2C_Delay();
-    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
-    I2C_Delay();
-}
-
-void BitBang_Stop(void) {
-    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
-    I2C_Delay();
-    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);
-    I2C_Delay();
-}
-
-uint8_t BitBang_WriteByte(uint8_t data) {
-    for (int i = 0; i < 8; i++) {
-        if (data & 0x80) HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);
-        else             HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_RESET);
-        data <<= 1;
-        I2C_Delay();
-        HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
-        I2C_Delay();
-        HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
-        I2C_Delay();
-    }
-    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET); // Release SDA for ACK
-    I2C_Delay();
-    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
-    I2C_Delay();
-    uint8_t ack = HAL_GPIO_ReadPin(I2C_PORT, SDA_PIN);
-    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
-    I2C_Delay();
-    return ack; 
-}
-
-uint8_t BitBang_ReadByte(uint8_t ack) {
-    uint8_t data = 0;
-    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET); 
-    for (int i = 0; i < 8; i++) {
-        I2C_Delay();
-        HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
-        I2C_Delay();
-        data <<= 1;
-        if (HAL_GPIO_ReadPin(I2C_PORT, SDA_PIN)) data |= 1;
-        HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
-        I2C_Delay();
-    }
-    if (ack) HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_RESET); 
-    else     HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);   
-    I2C_Delay();
-    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
-    I2C_Delay();
-    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_RESET);
-    I2C_Delay();
-    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET); 
-    return data;
-}
-
-void SHT31_Reset_BitBang(void) {
-    BitBang_Start();
-    BitBang_WriteByte(0x88); 
-    BitBang_WriteByte(0x30); 
-    BitBang_WriteByte(0xA2); 
-    BitBang_Stop();
-    HAL_Delay(20);
-}
-
-HAL_StatusTypeDef SHT31_Read_BitBang(float *temp_c, float *rh_pct) {
-    BitBang_Start();
-    if (BitBang_WriteByte(0x88) != 0) { BitBang_Stop(); printf("Err: Addr W\r\n"); return HAL_ERROR; }
-    // Using 0x24, 0x0B (High repeatability, no clock stretching)
-    if (BitBang_WriteByte(0x24) != 0) { BitBang_Stop(); printf("Err: 0x24\r\n"); return HAL_ERROR; }
-    if (BitBang_WriteByte(0x0B) != 0) { BitBang_Stop(); printf("Err: 0x0B\r\n"); return HAL_ERROR; }
-    BitBang_Stop();
-
-    HAL_Delay(20); // 20ms is plenty for measurement
-
-    BitBang_Start();
-    if (BitBang_WriteByte(0x89) != 0) { BitBang_Stop(); printf("Err: Addr R\r\n"); return HAL_ERROR; } 
-    
-    uint8_t rx[6];
-    for (int i = 0; i < 5; i++) rx[i] = BitBang_ReadByte(1); 
-    rx[5] = BitBang_ReadByte(0);                             
-    BitBang_Stop();
-
-    uint16_t raw_t = (uint16_t)((rx[0] << 8) | rx[1]);
-    uint16_t raw_h = (uint16_t)((rx[3] << 8) | rx[4]);
-
-    *temp_c = -45.0f + 175.0f * (float)raw_t / 65535.0f;
-    *rh_pct = 100.0f * (float)raw_h / 65535.0f;
-    
-    return HAL_OK;
-}
-
-void BitBang_I2C_Init(void) {
-    GPIO_InitTypeDef GPIO_InitStruct = {0};
-    __HAL_RCC_GPIOB_CLK_ENABLE();
-    GPIO_InitStruct.Pin = SDA_PIN | SCL_PIN;
-    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_OD;
-    GPIO_InitStruct.Pull = GPIO_PULLUP;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
-    HAL_GPIO_Init(I2C_PORT, &GPIO_InitStruct);
-    
-    HAL_GPIO_WritePin(I2C_PORT, SDA_PIN, GPIO_PIN_SET);
-    HAL_GPIO_WritePin(I2C_PORT, SCL_PIN, GPIO_PIN_SET);
-}
+/* All four modules share hardware I2C1: PB8=SCL, PB9=SDA. */
 /* USER CODE END 0 */
 
 /**
@@ -235,20 +122,20 @@ int main(void)
   MX_TIM14_Init();
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
-    MX_I2C1_Init();
-  
-          /* USER CODE BEGIN 2 */
-  printf("\r\n\r\n====================================\r\n");
-  printf("  SwasthEdge Data Collection (Bit-Bang)\r\n");
-  printf("====================================\r\n");
+  MX_I2C1_Init();
 
-  HAL_Delay(1000); 
-  
-  BitBang_I2C_Init();
-  SHT31_Reset_BitBang(); // Send reset command via software
-  printf("SHT31 Reset Complete.\r\n");
-
-  printf("Time_ms,Temp_C,Humidity\r\n"); // CSV Header
+  /* USER CODE BEGIN 2 */
+  HAL_Delay(400);  /* Allow the DS3231 and other modules to power up. */
+  uint8_t sht_ok = SHT31_Init(&hi2c1) == HAL_OK;
+  uint8_t ina_ok = INA226_Init(&hi2c1, INA226_SHUNT_OHM,
+                               INA226_MAX_CURRENT) == HAL_OK;
+  uint8_t oled_ok = HAL_I2C_IsDeviceReady(&hi2c1,
+                          SSD1306_I2C_ADDR << 1, 2, 50) == HAL_OK;
+  uint8_t rtc_ok = HAL_I2C_IsDeviceReady(&hi2c1,
+                          DS3231_I2C_ADDR << 1, 2, 50) == HAL_OK;
+  if (oled_ok) OLED_Init(&hi2c1);
+  /* Serial output is CSV only, including on startup. */
+  printf("timestamp,temp_c,humidity_pct,voltage_v,current_ma,power_mw\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -257,19 +144,68 @@ int main(void)
   {
     /* USER CODE END WHILE */
     /* USER CODE BEGIN 3 */
+    uint32_t sample_start = HAL_GetTick();
+    float temp = 0.0f, humidity = 0.0f;
+    float bus_v = 0.0f, current_a = 0.0f, power_w = 0.0f;
+    DS3231_DateTime now = {0};
+    uint8_t sht_valid = sht_ok &&
+                        SHT31_Read(&hi2c1, &temp, &humidity) == HAL_OK;
+    uint8_t ina_valid = ina_ok &&
+                        INA226_Read(&hi2c1, &bus_v, &current_a, &power_w) == HAL_OK;
+    DS3231_Result rtc_status = rtc_ok ? DS3231_Read(&hi2c1, &now)
+                                       : DS3231_IO_ERROR;
+    char line[24];
 
-    float temp = 0.0f, hum = 0.0f;
-    
-    // Use the Bit-Bang read function!
-    if (SHT31_Read_BitBang(&temp, &hum) == HAL_OK) {
-        printf("%lu,%.2f,%.2f\r\n", 
-               (unsigned long)HAL_GetTick(), 
-               temp, hum);
-    } else {
-        printf("%lu,ERR,ERR\r\n", (unsigned long)HAL_GetTick());
+    /* Empty fields become NaN in pandas; never turn a read error into zero. */
+    if (rtc_status == DS3231_OK)
+        printf("%04u-%02u-%02u %02u:%02u:%02u", now.year, now.month,
+               now.day, now.hour, now.minute, now.second);
+    printf(",");
+    if (sht_valid) printf("%.2f,%.2f", temp, humidity);
+    else           printf(",");
+    printf(",");
+    if (ina_valid)
+        printf("%.3f,%.3f,%.3f", bus_v, current_a * 1000.0f,
+               power_w * 1000.0f);
+    else
+        printf(",,");
+    printf("\r\n");
+
+    if (oled_ok) {
+        OLED_Clear();
+        OLED_PrintLine(0, "SWASTHEDGE READINGS");
+        if (sht_valid) {
+            snprintf(line, sizeof line, "TEMP: %.2f C", temp);
+            OLED_PrintLine(1, line);
+            snprintf(line, sizeof line, "RH: %.2f %%", humidity);
+            OLED_PrintLine(2, line);
+        } else {
+            OLED_PrintLine(1, "SHT31: ERR");
+        }
+        if (ina_valid) {
+            snprintf(line, sizeof line, "BUS: %.3f V", bus_v);
+            OLED_PrintLine(3, line);
+            snprintf(line, sizeof line, "CURR: %.2f mA", current_a * 1000.0f);
+            OLED_PrintLine(4, line);
+            snprintf(line, sizeof line, "POWER: %.2f mW", power_w * 1000.0f);
+            OLED_PrintLine(5, line);
+        } else {
+            OLED_PrintLine(3, "INA226: ERR");
+        }
+        if (rtc_status == DS3231_OK) {
+            snprintf(line, sizeof line, "%04u-%02u-%02u", now.year, now.month, now.day);
+            OLED_PrintLine(6, line);
+            snprintf(line, sizeof line, "%02u:%02u:%02u", now.hour, now.minute,
+                     now.second);
+            OLED_PrintLine(7, line);
+        } else {
+            OLED_PrintLine(6, rtc_status == DS3231_UNSET ? "RTC: SET TIME"
+                                                        : "RTC: ERR");
+        }
+        OLED_Update();
     }
-    
-    HAL_Delay(1000); // 1Hz sampling
+    uint32_t elapsed = HAL_GetTick() - sample_start;
+    if (elapsed < 1000U) HAL_Delay(1000U - elapsed);
   }
   /* USER CODE END 3 */
 }

@@ -65,6 +65,7 @@ App/feature_extraction.c \
 App/health_fusion.c \
 App/sht31.c \
 App/ina226.c \
+App/ds3231.c \
 App/oled.c 
 
 # Find all TFLM C++ source files

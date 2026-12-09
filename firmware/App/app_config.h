@@ -7,10 +7,11 @@
 #define SHT31_I2C_ADDR     0x44
 #define INA226_I2C_ADDR    0x40
 #define SSD1306_I2C_ADDR   0x3C
+#define DS3231_I2C_ADDR    0x68
 
 /* ---- INA226 board constants: VERIFY YOUR MODULE ---- */
 #define INA226_SHUNT_OHM     0.1f    /* R100 = 0.1 ohm, R002 = 0.002 ohm */
-#define INA226_MAX_CURRENT   2.0f    /* amps, sets resolution */
+#define INA226_MAX_CURRENT   0.25f   /* amps; adjust only after checking load and shunt */
 
 /* ---- Fault-injection pot thresholds (12-bit ADC, 0..4095) ---- */
 #define POT_WARN_LEVEL   1500

@@ -12,7 +12,7 @@
 #define REG_DIE_ID    0xFF
 
 /* AVG=4, VBUSCT=1.1ms, VSHCT=1.1ms, MODE=shunt+bus continuous */
-#define INA226_CONFIG 0x1278
+#define INA226_CONFIG 0x127F
 
 static float s_current_lsb = 0.000061035f;   /* A per bit */
 

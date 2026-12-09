@@ -71,10 +71,14 @@ static void put_char(uint8_t x, uint8_t page, char c)
 
 void OLED_PrintLine(uint8_t line, const char *text)
 {
-    if (line >= PAGES) return;
-    char buf[COLS];
-    snprintf(buf, sizeof buf, "%-*s", COLS, text);   /* pad with spaces */
-    for (uint8_t i = 0; i < COLS; i++) put_char(i * 6, line, buf[i]);
+    if (line >= PAGES || text == NULL) return;
+
+    char buf[COLS + 1];
+    snprintf(buf, sizeof buf, "%-*.*s", COLS, COLS, text);
+
+    for (uint8_t i = 0; i < COLS; i++) {
+        put_char((uint8_t)(i * 6), line, buf[i]);
+    }
 }
 
 void OLED_Update(void)
