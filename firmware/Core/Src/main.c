@@ -49,6 +49,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define SENSOR_DRIFT_INJECTION 1  /* Set to 0 after collecting fault_drift.csv. */
 
 /* USER CODE END PD */
 
@@ -76,6 +77,35 @@ HAL_StatusTypeDef INA226_Init(I2C_HandleTypeDef *hi2c,
                               float shunt_ohm, float max_current_a);
 HAL_StatusTypeDef INA226_Read(I2C_HandleTypeDef *hi2c,
                               float *bus_v, float *current_a, float *power_w);
+
+#if SENSOR_DRIFT_INJECTION
+/* PC0 / Arduino A5 / ADC1 channel 10. The checked-in project has no ADC HAL
+ * driver, so this single-channel conversion uses the device registers. */
+static void DriftADC_Init(void)
+{
+    __HAL_RCC_ADC1_CLK_ENABLE();
+    /* PCLK2 = 90 MHz in SystemClock_Config; ADC /4 = 22.5 MHz. */
+    ADC->CCR = (ADC->CCR & ~ADC_CCR_ADCPRE) | ADC_CCR_ADCPRE_0;
+    ADC1->CR2 = 0U;
+    ADC1->CR1 = 0U;             /* 12-bit, single conversion. */
+    ADC1->SQR1 = 0U;            /* One conversion in the sequence. */
+    ADC1->SQR3 = 10U;           /* First conversion: PC0 = ADC1_IN10. */
+    ADC1->SMPR1 = (ADC1->SMPR1 & ~ADC_SMPR1_SMP10) | ADC_SMPR1_SMP10_2;
+    ADC1->CR2 = ADC_CR2_ADON;   /* Software trigger, right aligned. */
+}
+
+static uint8_t DriftADC_Read(uint16_t *raw)
+{
+    ADC1->SR = 0U;             /* Discard any previous completion flag. */
+    ADC1->CR2 |= ADC_CR2_SWSTART;
+    uint32_t start = HAL_GetTick();
+    while ((ADC1->SR & ADC_SR_EOC) == 0U) {
+        if (HAL_GetTick() - start >= 10U) return 0U;
+    }
+    *raw = (uint16_t)(ADC1->DR & 0x0FFFU);
+    return 1U;
+}
+#endif
 
 int __io_putchar(int ch) {
     extern UART_HandleTypeDef huart2;
@@ -125,6 +155,10 @@ int main(void)
   MX_I2C1_Init();
 
   /* USER CODE BEGIN 2 */
+#if SENSOR_DRIFT_INJECTION
+  /* MX_GPIO_Init already configures PC0 as analog with no pull resistors. */
+  DriftADC_Init();
+#endif
   HAL_Delay(400);  /* Allow the DS3231 and other modules to power up. */
   uint8_t sht_ok = SHT31_Init(&hi2c1) == HAL_OK;
   uint8_t ina_ok = INA226_Init(&hi2c1, INA226_SHUNT_OHM,
@@ -135,7 +169,7 @@ int main(void)
                           DS3231_I2C_ADDR << 1, 2, 50) == HAL_OK;
   if (oled_ok) OLED_Init(&hi2c1);
   /* Serial output is CSV only, including on startup. */
-  printf("timestamp,temp_c,humidity_pct,voltage_v,current_ma,power_mw\r\n");
+  printf("uptime_ms,temp_c,humidity_pct,voltage_v,current_ma,power_mw\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -152,17 +186,23 @@ int main(void)
                         SHT31_Read(&hi2c1, &temp, &humidity) == HAL_OK;
     uint8_t ina_valid = ina_ok &&
                         INA226_Read(&hi2c1, &bus_v, &current_a, &power_w) == HAL_OK;
+    float drift_offset = 0.0f;
+    uint8_t pot_valid = 1U;
+#if SENSOR_DRIFT_INJECTION
+    uint16_t pot_raw = 0U;
+    pot_valid = DriftADC_Read(&pot_raw);
+    if (pot_valid) drift_offset = 15.0f * (float)pot_raw / 4095.0f;
+#endif
     DS3231_Result rtc_status = rtc_ok ? DS3231_Read(&hi2c1, &now)
                                        : DS3231_IO_ERROR;
     char line[24];
 
-    /* Empty fields become NaN in pandas; never turn a read error into zero. */
-    if (rtc_status == DS3231_OK)
-        printf("%04u-%02u-%02u %02u:%02u:%02u", now.year, now.month,
-               now.day, now.hour, now.minute, now.second);
+    /* Uptime works even if the DS3231 has no backup cell or its time is unset.
+     * Empty sensor fields become NaN in pandas; never report failed reads as 0. */
+    printf("%lu,", (unsigned long)sample_start);
+    if (sht_valid && pot_valid) printf("%.2f", temp + drift_offset);
     printf(",");
-    if (sht_valid) printf("%.2f,%.2f", temp, humidity);
-    else           printf(",");
+    if (sht_valid) printf("%.2f", humidity);
     printf(",");
     if (ina_valid)
         printf("%.3f,%.3f,%.3f", bus_v, current_a * 1000.0f,
@@ -173,6 +213,24 @@ int main(void)
 
     if (oled_ok) {
         OLED_Clear();
+#if SENSOR_DRIFT_INJECTION
+        /* Diagnostic: knob endpoints should read approximately 0 and 4095. */
+        if (pot_valid) {
+            snprintf(line, sizeof line, "POT:%4u OFF:%4.1f", pot_raw,
+                     drift_offset);
+            OLED_PrintLine(0, line);
+        } else {
+            OLED_PrintLine(0, "POT ADC: ERR");
+        }
+        if (sht_valid && pot_valid) {
+            snprintf(line, sizeof line, "SIM: %.2f C", temp + drift_offset);
+            OLED_PrintLine(1, line);
+            snprintf(line, sizeof line, "REAL:%.2f RH:%.1f", temp, humidity);
+            OLED_PrintLine(2, line);
+        } else {
+            OLED_PrintLine(1, sht_valid ? "POT ADC: ERR" : "SHT31: ERR");
+        }
+#else
         OLED_PrintLine(0, "SWASTHEDGE READINGS");
         if (sht_valid) {
             snprintf(line, sizeof line, "TEMP: %.2f C", temp);
@@ -182,6 +240,7 @@ int main(void)
         } else {
             OLED_PrintLine(1, "SHT31: ERR");
         }
+#endif
         if (ina_valid) {
             snprintf(line, sizeof line, "BUS: %.3f V", bus_v);
             OLED_PrintLine(3, line);
