@@ -1,0 +1,123 @@
+{
+  "model_bytes": 4144,
+  "features": [
+    "temp_c_mean",
+    "temp_c_variance",
+    "temp_c_ewma",
+    "temp_c_cusum",
+    "voltage_v_mean",
+    "voltage_v_variance",
+    "voltage_v_ewma",
+    "voltage_v_cusum",
+    "current_ma_mean",
+    "current_ma_variance",
+    "current_ma_ewma",
+    "current_ma_cusum"
+  ],
+  "architecture": "12-8-3-8-12 dense autoencoder",
+  "representative_original_training_windows": 256,
+  "representative_new_clean_windows": 256,
+  "input_dtype": "<class 'numpy.int8'>",
+  "input_shape": [
+    1,
+    12
+  ],
+  "input_scale": 0.17335812747478485,
+  "input_zero_point": -35,
+  "output_dtype": "<class 'numpy.int8'>",
+  "output_shape": [
+    1,
+    12
+  ],
+  "output_scale": 0.12847405672073364,
+  "output_zero_point": -5,
+  "ops": [
+    "FULLY_CONNECTED",
+    "FULLY_CONNECTED",
+    "FULLY_CONNECTED",
+    "FULLY_CONNECTED",
+    "DELEGATE"
+  ],
+  "int8_threshold_from_new_clean_99th_percentile": 19.841447199019605,
+  "score_definition": "mean((unclipped_normalized_feature - dequantized_reconstruction)^2) across 12 features",
+  "datasets": [
+    {
+      "file": "normal_board.csv",
+      "rows": 1044,
+      "complete_windows": 200,
+      "unscorable_windows": 0,
+      "median_mse": 0.418208045125842,
+      "max_mse": 2.083892308427797,
+      "windows_with_input_clipping": 0,
+      "windows_above_int8_threshold": 0,
+      "two_consecutive_alarm_windows": 0
+    },
+    {
+      "file": "normal_same_setup_5min_clean.csv",
+      "rows": 300,
+      "complete_windows": 291,
+      "unscorable_windows": 0,
+      "median_mse": 14.393948379904032,
+      "max_mse": 20.814517453312874,
+      "windows_with_input_clipping": 0,
+      "windows_above_int8_threshold": 3,
+      "two_consecutive_alarm_windows": 0
+    },
+    {
+      "file": "fault_load.csv",
+      "rows": 193,
+      "complete_windows": 184,
+      "unscorable_windows": 0,
+      "median_mse": 5683893.457933268,
+      "max_mse": 14131519.581209818,
+      "windows_with_input_clipping": 119,
+      "windows_above_int8_threshold": 118,
+      "two_consecutive_alarm_windows": 111
+    },
+    {
+      "file": "fault_disconnect.csv",
+      "rows": 157,
+      "complete_windows": 46,
+      "unscorable_windows": 102,
+      "median_mse": 11.543290452449583,
+      "max_mse": 14.481484758706452,
+      "windows_with_input_clipping": 1,
+      "windows_above_int8_threshold": 0,
+      "two_consecutive_alarm_windows": 0
+    },
+    {
+      "file": "fault_bus_loss_during_pot_adjustment.csv",
+      "rows": 64,
+      "complete_windows": 35,
+      "unscorable_windows": 20,
+      "median_mse": 105522.29690621297,
+      "max_mse": 1162572.4985805352,
+      "windows_with_input_clipping": 24,
+      "windows_above_int8_threshold": 23,
+      "two_consecutive_alarm_windows": 22
+    },
+    {
+      "file": "fault_self_heating_pot_clean.csv",
+      "rows": 304,
+      "complete_windows": 295,
+      "unscorable_windows": 0,
+      "median_mse": 2304.0642196387053,
+      "max_mse": 352337.4655319452,
+      "windows_with_input_clipping": 182,
+      "windows_above_int8_threshold": 284,
+      "two_consecutive_alarm_windows": 278
+    },
+    {
+      "file": "fault_self_heating_clean.csv",
+      "rows": 305,
+      "complete_windows": 196,
+      "unscorable_windows": 100,
+      "median_mse": 1667.5725321372352,
+      "max_mse": 6152.053923892478,
+      "windows_with_input_clipping": 196,
+      "windows_above_int8_threshold": 196,
+      "two_consecutive_alarm_windows": 185
+    }
+  ],
+  "tensorflow_version": "2.21.0"
+}
