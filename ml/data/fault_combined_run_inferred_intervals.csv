@@ -1,0 +1,17 @@
+signature,start_uptime_ms,end_uptime_ms,rows,basis,label_status
+sht31_missing,16592,24600,9,missing SHT31 fields; INA226 remains numeric,inferred_from_sensor_data
+high_current_load_signature,36612,43619,8,INA226 current >= 15 mA,inferred_from_sensor_data
+heater_current_signature,61637,101677,41,8 <= INA226 current < 15 mA; interrupted by load spikes,inferred_from_sensor_data
+high_current_load_signature,102678,109685,8,INA226 current >= 15 mA,inferred_from_sensor_data
+heater_current_signature,110686,153729,44,8 <= INA226 current < 15 mA; interrupted by load spikes,inferred_from_sensor_data
+sht31_missing,131707,137713,7,missing SHT31 fields; INA226 remains numeric,inferred_from_sensor_data
+high_current_load_signature,178754,183759,6,INA226 current >= 15 mA,inferred_from_sensor_data
+sht31_missing,206782,213789,8,missing SHT31 fields; INA226 remains numeric,inferred_from_sensor_data
+heater_current_signature,241817,279855,39,8 <= INA226 current < 15 mA; interrupted by load spikes,inferred_from_sensor_data
+heater_current_signature,281857,305881,25,8 <= INA226 current < 15 mA; interrupted by load spikes,inferred_from_sensor_data
+sht31_missing,284860,292868,9,missing SHT31 fields; INA226 remains numeric,inferred_from_sensor_data
+high_current_load_signature,306882,314890,9,INA226 current >= 15 mA,inferred_from_sensor_data
+heater_current_signature,315891,339915,25,8 <= INA226 current < 15 mA; interrupted by load spikes,inferred_from_sensor_data
+heater_current_signature,341917,341917,1,8 <= INA226 current < 15 mA; interrupted by load spikes,inferred_from_sensor_data
+sht31_missing,374950,381957,8,missing SHT31 fields; INA226 remains numeric,inferred_from_sensor_data
+high_current_load_signature,398974,401977,4,INA226 current >= 15 mA,inferred_from_sensor_data
