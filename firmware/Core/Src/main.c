@@ -30,7 +30,6 @@
 #include "state_machine.h"
 #include "feature_extraction.h"
 #include "health_fusion.h"
-#include "model.h"
 #include "app_config.h"
 #include "sht31.h"
 #include "ina226.h"
@@ -168,8 +167,13 @@ int main(void)
   uint8_t rtc_ok = HAL_I2C_IsDeviceReady(&hi2c1,
                           DS3231_I2C_ADDR << 1, 2, 50) == HAL_OK;
   if (oled_ok) OLED_Init(&hi2c1);
+  /* The INT8 model stays diagnostic: direct sensor faults are logged in CSV.
+   * No relay action is taken from an unvalidated ML score. */
+  (void)swasth_ml_init();
   /* Serial output is CSV only, including on startup. */
-  printf("uptime_ms,temp_c,humidity_pct,voltage_v,current_ma,power_mw\r\n");
+  printf("uptime_ms,temp_c,humidity_pct,voltage_v,current_ma,power_mw,"
+         "ml_mse,ml_anomaly,ml_candidate,ml_fault_flags,ml_ready,ml_input_clipped,"
+         "ml_arena_used_bytes\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -195,6 +199,9 @@ int main(void)
 #endif
     DS3231_Result rtc_status = rtc_ok ? DS3231_Read(&hi2c1, &now)
                                        : DS3231_IO_ERROR;
+    SwasthMlResult ml = swasth_ml_update(
+        temp + drift_offset, humidity, bus_v, current_a * 1000.0f,
+        (uint8_t)(sht_valid && pot_valid), sht_valid, ina_valid);
     char line[24];
 
     /* Uptime works even if the DS3231 has no backup cell or its time is unset.
@@ -209,7 +216,13 @@ int main(void)
                power_w * 1000.0f);
     else
         printf(",,");
-    printf("\r\n");
+    printf(",");
+    if (ml.window_ready) printf("%.6g", ml.anomaly_mse);
+    printf(",%u,%u,%u,%u,%u,%lu\r\n", (unsigned)ml.anomaly,
+           (unsigned)ml.anomaly_candidate,
+           (unsigned)ml.fault_flags, (unsigned)ml.model_ready,
+           (unsigned)ml.input_clipped,
+           (unsigned long)swasth_ml_arena_used_bytes());
 
     if (oled_ok) {
         OLED_Clear();
