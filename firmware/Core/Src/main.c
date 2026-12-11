@@ -30,7 +30,6 @@
 #include "state_machine.h"
 #include "feature_extraction.h"
 #include "health_fusion.h"
-#include "model.h"
 #include "app_config.h"
 #include "sht31.h"
 #include "ina226.h"
@@ -49,7 +48,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SENSOR_DRIFT_INJECTION 1  /* Set to 0 after collecting fault_drift.csv. */
+#define SENSOR_DRIFT_INJECTION 0  /* Set to 0 after collecting fault_drift.csv. */
 
 /* USER CODE END PD */
 
@@ -113,6 +112,70 @@ int __io_putchar(int ch) {
     return ch;
 }
 
+static void LEDs_Init(void)
+{
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+
+    GPIO_InitTypeDef gpio = {0};
+
+    /* Set output levels before enabling the pins. */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_4 | GPIO_PIN_5, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_0, GPIO_PIN_RESET);
+
+    gpio.Mode = GPIO_MODE_OUTPUT_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+
+    gpio.Pin = GPIO_PIN_4 | GPIO_PIN_5;
+    HAL_GPIO_Init(GPIOB, &gpio);
+
+    gpio.Pin = GPIO_PIN_0;
+    HAL_GPIO_Init(GPIOA, &gpio);
+
+    /* Yellow while the model initializes and fills its window. */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, GPIO_PIN_SET);
+}
+
+static void LEDs_Update(const SwasthMlResult *result)
+{
+    uint16_t flags = result->fault_flags;
+    uint8_t fault_count = 0U;
+
+    /* Count each distinct condition once. */
+    if (flags & SWASTH_FAULT_TEMP_HUMIDITY_MISSING) {
+        fault_count++;
+    }
+
+    if (flags & SWASTH_FAULT_POWER_SENSOR_MISSING) {
+        fault_count++;
+    }
+
+    if (flags & SWASTH_FAULT_HEATING_ABOVE_BASE) {
+        fault_count++;
+    }
+
+    if (flags & SWASTH_FAULT_LOAD_SPIKE) {
+        fault_count++;
+    }
+
+    /* ALL_READINGS_MISSING is a summary bit.
+     * Its sensor faults have already been counted above.
+     */
+
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_4 | GPIO_PIN_5,
+                      GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_0, GPIO_PIN_RESET);
+
+    if (fault_count == 0U) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_4, GPIO_PIN_SET);
+    } else if (fault_count == 1U) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, GPIO_PIN_SET);
+    } else {
+        HAL_GPIO_WritePin(GPIOA, GPIO_PIN_0, GPIO_PIN_SET);
+    }
+}
+
 /* All four modules share hardware I2C1: PB8=SCL, PB9=SDA. */
 /* USER CODE END 0 */
 
@@ -155,6 +218,7 @@ int main(void)
   MX_I2C1_Init();
 
   /* USER CODE BEGIN 2 */
+  LEDs_Init();
 #if SENSOR_DRIFT_INJECTION
   /* MX_GPIO_Init already configures PC0 as analog with no pull resistors. */
   DriftADC_Init();
@@ -168,8 +232,13 @@ int main(void)
   uint8_t rtc_ok = HAL_I2C_IsDeviceReady(&hi2c1,
                           DS3231_I2C_ADDR << 1, 2, 50) == HAL_OK;
   if (oled_ok) OLED_Init(&hi2c1);
+  /* The INT8 model stays diagnostic: direct sensor faults are logged in CSV.
+   * No relay action is taken from an unvalidated ML score. */
+  (void)swasth_ml_init();
   /* Serial output is CSV only, including on startup. */
-  printf("uptime_ms,temp_c,humidity_pct,voltage_v,current_ma,power_mw\r\n");
+  printf("uptime_ms,temp_c,humidity_pct,voltage_v,current_ma,power_mw,"
+         "ml_mse,ml_anomaly,ml_candidate,ml_fault_flags,ml_ready,ml_input_clipped,"
+         "ml_arena_used_bytes\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -195,6 +264,10 @@ int main(void)
 #endif
     DS3231_Result rtc_status = rtc_ok ? DS3231_Read(&hi2c1, &now)
                                        : DS3231_IO_ERROR;
+    SwasthMlResult ml = swasth_ml_update(
+        temp + drift_offset, humidity, bus_v, current_a * 1000.0f,
+        (uint8_t)(sht_valid && pot_valid), sht_valid, ina_valid);
+    LEDs_Update(&ml);
     char line[24];
 
     /* Uptime works even if the DS3231 has no backup cell or its time is unset.
@@ -209,7 +282,13 @@ int main(void)
                power_w * 1000.0f);
     else
         printf(",,");
-    printf("\r\n");
+    printf(",");
+    if (ml.window_ready) printf("%.6g", ml.anomaly_mse);
+    printf(",%u,%u,%u,%u,%u,%lu\r\n", (unsigned)ml.anomaly,
+           (unsigned)ml.anomaly_candidate,
+           (unsigned)ml.fault_flags, (unsigned)ml.model_ready,
+           (unsigned)ml.input_clipped,
+           (unsigned long)swasth_ml_arena_used_bytes());
 
     if (oled_ok) {
         OLED_Clear();

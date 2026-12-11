@@ -1,0 +1,5 @@
+firmware/.codex/config.toml
+firmware/App/sht31.c
+firmware/App/sht31.h
+firmware/Core/Src/main.c
+ml/data/fault_load_repeat.csv
