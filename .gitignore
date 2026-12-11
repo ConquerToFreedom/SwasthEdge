@@ -69,3 +69,5 @@ firmware/Release/
 
 # CubeIDE workspace metadata — do NOT commit
 .metadata/
+
+/firmware/.codex/
