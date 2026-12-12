@@ -24,5 +24,6 @@ Low-cost self-diagnosing edge controller for industrial sensor reliability
 
 ## 📂 Project Media & Sources
 - [Google Drive Folder for Image Sources](https://drive.google.com/drive/folders/1q7pAoYTXLVP09OUnn3g1jxPzuWNZ1AVV)
+- [Google Drive Video link of Prototype Demonstration](https://drive.google.com/file/d/1CxyF1TFmo3whGrmV95mft4UIPQO8VBvH/view?usp=sharing)
 
 
