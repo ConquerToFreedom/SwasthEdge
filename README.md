@@ -14,7 +14,7 @@ Low-cost self-diagnosing edge controller for industrial sensor reliability
 - `/ml` – Data, notebooks, models
 - `/docs` – Architecture, validation protocol, reports
 - `/ppt` – Presentation slides
-- `/video` – Demo video links
+- `/video` – Demo video
 
 ## Documentation
 - [System Architecture](docs/architecture/Architecture.md)
