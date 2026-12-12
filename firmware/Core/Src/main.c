@@ -50,6 +50,13 @@
 /* USER CODE BEGIN PD */
 #define SENSOR_DRIFT_INJECTION 0  /* Set to 0 after collecting fault_drift.csv. */
 
+/* Three consecutive samples confirm a direct fault or healthy recovery.
+ * At the current 1 Hz sampling rate, this spans about two seconds.
+ */
+#define FAULT_CONFIRM_SAMPLES 3U
+#define HEALTHY_START_SAMPLES 3U
+#define CRITICAL_MIN_OFF_MS 5000U
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -112,68 +119,151 @@ int __io_putchar(int ch) {
     return ch;
 }
 
+/* PB7 must be open-drain with no internal pull resistors.
+ * Relay IN is externally pulled toward 5 V by the relay module.
+ */
+static uint8_t relay_motor_command = 0U;
+static SwasthEdgeState output_state = STATE_NORMAL;
+static uint16_t decision_fault_flags = 0U;
+
+static void Relay_Init(void)
+{
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7, GPIO_PIN_SET);
+
+    GPIO_InitTypeDef gpio = {0};
+    gpio.Pin = GPIO_PIN_7;
+    gpio.Mode = GPIO_MODE_OUTPUT_OD;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &gpio);
+    relay_motor_command = 0U;
+}
+
+static void Relay_SetMotorEnabled(uint8_t enabled)
+{
+    enabled = enabled ? 1U : 0U;
+    if (enabled == relay_motor_command) return;
+
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_7,
+                      enabled ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    relay_motor_command = enabled;
+}
+
 static void LEDs_Init(void)
 {
     __HAL_RCC_GPIOA_CLK_ENABLE();
     __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
 
-    GPIO_InitTypeDef gpio = {0};
-
-    /* Set output levels before enabling the pins. */
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_4 | GPIO_PIN_5, GPIO_PIN_RESET);
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_0, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_RESET);
 
+    GPIO_InitTypeDef gpio = {0};
     gpio.Mode = GPIO_MODE_OUTPUT_PP;
     gpio.Pull = GPIO_NOPULL;
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
-
     gpio.Pin = GPIO_PIN_4 | GPIO_PIN_5;
     HAL_GPIO_Init(GPIOB, &gpio);
-
     gpio.Pin = GPIO_PIN_0;
     HAL_GPIO_Init(GPIOA, &gpio);
+    gpio.Pin = GPIO_PIN_7;
+    HAL_GPIO_Init(GPIOC, &gpio);
 
-    /* Yellow while the model initializes and fills its window. */
-    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, GPIO_PIN_SET);
+    /* All LEDs stay off during setup. The first sensor result selects
+     * the indication. A valid healthy result immediately selects green.
+     */
 }
 
-static void LEDs_Update(const SwasthMlResult *result)
+static void LEDs_SetState(SwasthEdgeState state)
 {
-    uint16_t flags = result->fault_flags;
-    uint8_t fault_count = 0U;
-
-    /* Count each distinct condition once. */
-    if (flags & SWASTH_FAULT_TEMP_HUMIDITY_MISSING) {
-        fault_count++;
-    }
-
-    if (flags & SWASTH_FAULT_POWER_SENSOR_MISSING) {
-        fault_count++;
-    }
-
-    if (flags & SWASTH_FAULT_HEATING_ABOVE_BASE) {
-        fault_count++;
-    }
-
-    if (flags & SWASTH_FAULT_LOAD_SPIKE) {
-        fault_count++;
-    }
-
-    /* ALL_READINGS_MISSING is a summary bit.
-     * Its sensor faults have already been counted above.
-     */
-
-    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_4 | GPIO_PIN_5,
-                      GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_4 | GPIO_PIN_5, GPIO_PIN_RESET);
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_0, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_RESET);
 
-    if (fault_count == 0U) {
+    switch (state) {
+    case STATE_NORMAL:
         HAL_GPIO_WritePin(GPIOB, GPIO_PIN_4, GPIO_PIN_SET);
-    } else if (fault_count == 1U) {
+        break;
+    case STATE_WARNING:
         HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, GPIO_PIN_SET);
-    } else {
+        break;
+    case STATE_DEGRADED:
+        HAL_GPIO_WritePin(GPIOC, GPIO_PIN_7, GPIO_PIN_SET);
+        break;
+    case STATE_CRITICAL:
         HAL_GPIO_WritePin(GPIOA, GPIO_PIN_0, GPIO_PIN_SET);
+        break;
+    default:
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_5, GPIO_PIN_SET);
+        break;
     }
+}
+
+static void Outputs_Update(const SwasthMlResult *result)
+{
+    static uint8_t fault_streak[3] = {0U, 0U, 0U};
+    static uint8_t healthy_streak = 0U;
+    static uint8_t healthy_startup_seen = 0U;
+    static uint32_t critical_started_ms = 0U;
+    static const uint16_t monitored_faults[3] = {
+        SWASTH_FAULT_TEMP_HUMIDITY_MISSING,
+        SWASTH_FAULT_POWER_SENSOR_MISSING,
+        SWASTH_FAULT_LOAD_SPIKE
+    };
+    uint8_t active_count = 0U;
+    uint8_t confirmed_count = 0U;
+    const uint32_t now_ms = HAL_GetTick();
+
+    /* Controlled demo decisions use sensor availability and load faults.
+     * ALL_READINGS_MISSING duplicates the individual missing-reading bits.
+     * The exploratory +0.15 C heating flag and ML scores remain in the CSV,
+     * but require calibration before driving the motor/state decisions.
+     */
+    decision_fault_flags = 0U;
+    for (uint8_t i = 0U; i < 3U; ++i) {
+        if (result->fault_flags & monitored_faults[i]) {
+            decision_fault_flags |= monitored_faults[i];
+            active_count++;
+            if (fault_streak[i] < FAULT_CONFIRM_SAMPLES) fault_streak[i]++;
+            if (fault_streak[i] >= FAULT_CONFIRM_SAMPLES) confirmed_count++;
+        } else {
+            fault_streak[i] = 0U;
+        }
+    }
+
+    if (active_count == 0U) {
+        if (healthy_streak < HEALTHY_START_SAMPLES) healthy_streak++;
+    } else {
+        healthy_streak = 0U;
+    }
+    if (healthy_streak >= HEALTHY_START_SAMPLES) healthy_startup_seen = 1U;
+
+    if (output_state == STATE_CRITICAL) {
+        /* Hold the trip until ALL monitored conditions clear for three
+         * readings and the relay has been commanded off for five seconds.
+         * Unsigned subtraction also handles HAL tick wraparound.
+         */
+        if (healthy_streak >= HEALTHY_START_SAMPLES &&
+            (uint32_t)(now_ms - critical_started_ms) >= CRITICAL_MIN_OFF_MS) {
+            output_state = STATE_NORMAL;
+        }
+    } else if (confirmed_count >= 2U) {
+        output_state = STATE_CRITICAL;
+        critical_started_ms = now_ms;
+    } else if (confirmed_count == 1U) {
+        output_state = STATE_DEGRADED;
+    } else if (active_count != 0U) {
+        output_state = STATE_WARNING;
+    } else {
+        /* ML window readiness is logged separately from healthy state. */
+        output_state = STATE_NORMAL;
+    }
+
+    LEDs_SetState(output_state);
+    Relay_SetMotorEnabled(healthy_startup_seen &&
+                          output_state != STATE_CRITICAL);
 }
 
 /* All four modules share hardware I2C1: PB8=SCL, PB9=SDA. */
@@ -218,7 +308,9 @@ int main(void)
   MX_I2C1_Init();
 
   /* USER CODE BEGIN 2 */
+  Relay_Init();
   LEDs_Init();
+
 #if SENSOR_DRIFT_INJECTION
   /* MX_GPIO_Init already configures PC0 as analog with no pull resistors. */
   DriftADC_Init();
@@ -232,13 +324,14 @@ int main(void)
   uint8_t rtc_ok = HAL_I2C_IsDeviceReady(&hi2c1,
                           DS3231_I2C_ADDR << 1, 2, 50) == HAL_OK;
   if (oled_ok) OLED_Init(&hi2c1);
-  /* The INT8 model stays diagnostic: direct sensor faults are logged in CSV.
-   * No relay action is taken from an unvalidated ML score. */
+  /* ML scores remain diagnostic. Outputs_Update uses confirmed direct
+   * sensor-availability and load evidence for the four demo indications.
+   */
   (void)swasth_ml_init();
   /* Serial output is CSV only, including on startup. */
   printf("uptime_ms,temp_c,humidity_pct,voltage_v,current_ma,power_mw,"
          "ml_mse,ml_anomaly,ml_candidate,ml_fault_flags,ml_ready,ml_input_clipped,"
-         "ml_arena_used_bytes\r\n");
+         "ml_arena_used_bytes,state,motor_enabled,decision_fault_flags,ml_window_ready\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -251,6 +344,10 @@ int main(void)
     float temp = 0.0f, humidity = 0.0f;
     float bus_v = 0.0f, current_a = 0.0f, power_w = 0.0f;
     DS3231_DateTime now = {0};
+    /* Recover from an initialization failure without requiring a reset. */
+    if (!sht_ok) sht_ok = SHT31_Init(&hi2c1) == HAL_OK;
+    if (!ina_ok) ina_ok = INA226_Init(&hi2c1, INA226_SHUNT_OHM,
+                                     INA226_MAX_CURRENT) == HAL_OK;
     uint8_t sht_valid = sht_ok &&
                         SHT31_Read(&hi2c1, &temp, &humidity) == HAL_OK;
     uint8_t ina_valid = ina_ok &&
@@ -267,7 +364,7 @@ int main(void)
     SwasthMlResult ml = swasth_ml_update(
         temp + drift_offset, humidity, bus_v, current_a * 1000.0f,
         (uint8_t)(sht_valid && pot_valid), sht_valid, ina_valid);
-    LEDs_Update(&ml);
+    Outputs_Update(&ml);
     char line[24];
 
     /* Uptime works even if the DS3231 has no backup cell or its time is unset.
@@ -284,11 +381,15 @@ int main(void)
         printf(",,");
     printf(",");
     if (ml.window_ready) printf("%.6g", ml.anomaly_mse);
-    printf(",%u,%u,%u,%u,%u,%lu\r\n", (unsigned)ml.anomaly,
+    printf(",%u,%u,%u,%u,%u,%lu,%s,%u,%u,%u\r\n", (unsigned)ml.anomaly,
            (unsigned)ml.anomaly_candidate,
            (unsigned)ml.fault_flags, (unsigned)ml.model_ready,
            (unsigned)ml.input_clipped,
-           (unsigned long)swasth_ml_arena_used_bytes());
+           (unsigned long)swasth_ml_arena_used_bytes(),
+           state_machine_get_name_by_state(output_state),
+           (unsigned)relay_motor_command,
+           (unsigned)decision_fault_flags,
+           (unsigned)ml.window_ready);
 
     if (oled_ok) {
         OLED_Clear();
@@ -310,7 +411,9 @@ int main(void)
             OLED_PrintLine(1, sht_valid ? "POT ADC: ERR" : "SHT31: ERR");
         }
 #else
-        OLED_PrintLine(0, "SWASTHEDGE READINGS");
+        snprintf(line, sizeof line, "STATE: %s",
+                 state_machine_get_name_by_state(output_state));
+        OLED_PrintLine(0, line);
         if (sht_valid) {
             snprintf(line, sizeof line, "TEMP: %.2f C", temp);
             OLED_PrintLine(1, line);
